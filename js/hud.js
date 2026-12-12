@@ -23,12 +23,24 @@ const THEMES = {
 };
 
 // ---------------- layout ----------------
+// The composite is ALWAYS 16:9 landscape (1920×1080 or 1280×720), on every device. The backing store never follows
+// the screen; only its CSS box does (letterbox / pillarbox, centred), so nothing is ever stretched and recordings
+// have the same geometry everywhere. Black bars take the notch / extra width on tall phones (e.g. 19.5:9).
+export const ASPECT = 16 / 9;
 export function setCanvasSize(short) {
-  const vw = innerWidth, vh = innerHeight, land = vw >= vh;
-  const ratio = Math.max(vw, vh) / Math.max(1, Math.min(vw, vh));
-  let longS = Math.min(2560, Math.round(short * ratio / 2) * 2);
-  canvas.width = land ? longS : short; canvas.height = land ? short : longS;
+  canvas.width = Math.round(short * ASPECT / 2) * 2; canvas.height = short;
+  fitCanvas();
   layout();
+}
+/** fit the fixed 16:9 canvas inside the viewport without distortion. Safe to call any time (also while recording). */
+export function fitCanvas() {
+  const vw = innerWidth, vh = innerHeight;
+  const w = Math.min(vw, vh * ASPECT), h = w / ASPECT;
+  const st = canvas.style;
+  st.width = w + 'px'; st.height = h + 'px'; st.left = (vw - w) / 2 + 'px'; st.top = (vh - h) / 2 + 'px';
+  // canvas px covered by the HTML menu button on the right edge (0 when it sits in the side bar)
+  const scale = canvas.width / Math.max(1, w), bar = (vw - w) / 2;
+  cam.padR = Math.max(0, 64 - bar) * scale;
 }
 export function layout() {
   const W = canvas.width, H = canvas.height, u = Math.min(W, H) / 100, m = 2 * u;
@@ -44,9 +56,6 @@ export function layout() {
   L.coords = { x: (W - 46 * u) / 2, y: H - m - 3 * u - 8.5 * u, w: 46 * u, h: 8.5 * u };
   L.alt = { x: W - m - 33 * u, y: H - m - 26 * u, w: 33 * u, h: 26 * u };
   L.chips = { y: L.tape.y + L.tape.h + 4.5 * u };
-  // canvas px covered by the HTML menu button on the right edge
-  const scale = W / Math.max(1, canvas.clientWidth || innerWidth);
-  cam.padR = 64 * scale;
   cam.mapRight = L.map.cx + Ro;
   L.hud = [L.speed, L.tape, L.pitch, L.roll, { x: L.map.cx - Ro, y: L.map.cy - Ro, w: 2 * Ro, h: 2 * Ro }, L.coords, L.alt];
   buildSprites();

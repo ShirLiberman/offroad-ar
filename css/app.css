@@ -1,9 +1,9 @@
 :root{--bg:#0b0f13;--panel:rgba(12,17,22,.92);--ink:#e8eef3;--dim:#9aa7b2;--acc:#39c6f4;--warn:#ffb020;--bad:#ff4d4d;--ok:#3ddc84}
 *{box-sizing:border-box}
 html,body{margin:0;height:100%;background:#000;color:var(--ink);font:15px/1.45 system-ui,"Noto Sans Hebrew",sans-serif;overflow:hidden;-webkit-tap-highlight-color:transparent;user-select:none;touch-action:none}
-#mapHost{position:fixed;left:0;top:0;z-index:0;overflow:hidden}
+#mapHost{position:fixed;left:0;top:0;z-index:0;overflow:hidden;opacity:0;pointer-events:none}
 #camVideo{position:fixed;width:2px;height:2px;left:0;top:0;opacity:0;pointer-events:none;z-index:0}
-#screen{position:fixed;inset:0;width:100vw;height:100vh;z-index:1;background:#000;display:block;touch-action:none}
+#screen{position:fixed;left:0;top:0;width:100vw;height:56.25vw;z-index:1;background:#000;display:block;touch-action:none}
 .hidden{display:none!important}
 button,select,input{font:inherit;color:inherit}
 button{background:#1d2731;border:1px solid #2f3d4a;border-radius:10px;padding:8px 12px;min-height:40px;cursor:pointer}

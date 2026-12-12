@@ -9,7 +9,7 @@ import { poiTick, poiGeometry } from './poi.js';
 import { arCandidates } from './ar.js';
 import { roadsTick, matchStreet, junctionCandidates, R as ROADS, loadRoadsJson } from './roads.js';
 import { detectTick, D as DET } from './detect.js';
-import { canvas, L, cam, setCanvasSize, drawFrame, hits, chips, invalidatePanels, markers, edges, juncs, arOut, cardLink } from './hud.js';
+import { canvas, L, cam, setCanvasSize, fitCanvas, drawFrame, hits, chips, invalidatePanels, markers, edges, juncs, arOut, cardLink } from './hud.js';
 import { startRecording, stopRecording, recoverInterrupted, recMeta } from './recorder.js';
 import { toast, sheetOpen } from './ui.js';
 import { bindActions, showMenu, showLayers, showTrips, showDiag, showWizard } from './screens.js';
@@ -290,10 +290,11 @@ document.addEventListener('visibilitychange', () => {
 });
 window.addEventListener('pagehide', () => { recMeta()?.flush().catch(() => {}); saveTripNow(); });
 let rsT = 0;
-window.addEventListener('resize', () => {
-  clearTimeout(rsT);
-  rsT = setTimeout(() => { if (S.rec.active) return; setCanvasSize(shortSide()); initMap(2 * L.map.r); }, 250);
-});
+// canvas resolution is fixed (16:9); a resize / rotation / fullscreen change only re-fits its CSS box
+const refit = () => { fitCanvas(); clearTimeout(rsT); rsT = setTimeout(fitCanvas, 300); };   // second pass: Android reports final size late
+window.addEventListener('resize', refit);
+screen.orientation?.addEventListener?.('change', refit);
+document.addEventListener('fullscreenchange', refit);
 window.addEventListener('online', () => { S.online = true; poiTick(true); });
 window.addEventListener('offline', () => { S.online = false; });
 window.addEventListener('error', e => console.error('[oar]', e.message));

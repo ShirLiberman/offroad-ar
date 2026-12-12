@@ -7,7 +7,9 @@ import { startCamera } from './camera.js';
 import { initMap, updateMap, setMapTheme, mapOnlineState } from './map.js';
 import { poiTick, poiGeometry } from './poi.js';
 import { arCandidates } from './ar.js';
-import { canvas, L, setCanvasSize, drawFrame, hits, chips, invalidatePanels, markers, edges, arOut, cardLink } from './hud.js';
+import { roadsTick, matchStreet, junctionCandidates, R as ROADS, loadRoadsJson } from './roads.js';
+import { detectTick, D as DET } from './detect.js';
+import { canvas, L, cam, setCanvasSize, drawFrame, hits, chips, invalidatePanels, markers, edges, juncs, arOut, cardLink } from './hud.js';
 import { startRecording, stopRecording, recoverInterrupted, recMeta } from './recorder.js';
 import { toast, sheetOpen } from './ui.js';
 import { bindActions, showMenu, showLayers, showTrips, showDiag, showWizard } from './screens.js';
@@ -48,8 +50,8 @@ function frame(ts) {
   lastFrame = ts;
   drawFrame(); frames++;
   // card open/close events for metadata (box is known only after drawing)
-  const m = recMeta(), cid = S.ui.card ? S.ui.card.poi.id : null;
-  if (m && cid !== loggedCard) { m.card(!!cid, S.ui.card?.poi, hits.cardBox, L.W, L.H); loggedCard = cid; }
+  const m = recMeta(), cid = S.ui.card ? S.ui.card.obj.id : null;
+  if (m && cid !== loggedCard) { m.card(!!cid, S.ui.card?.obj, hits.cardBox, L.W, L.H, S.ui.card?.type); loggedCard = cid; }
 }
 
 // ---------------- timers ----------------
@@ -60,7 +62,11 @@ function startTimers() {
     if (N.valid) updateMap(N.lat, N.lon, S.settings.mapMode === 'cog' && isNum(N.cog) ? N.cog : 0, S.settings.mapZoom);
     buildChips();
   }, 250);
-  setInterval(() => { poiGeometry(); arCandidates(); }, 500);   // 2 Hz
+  setInterval(() => { poiGeometry(); arCandidates(); junctionCandidates(); }, 500);   // 2 Hz
+  setInterval(matchStreet, 1000);
+  setInterval(() => roadsTick().catch(() => {}), 5000);
+  setTimeout(() => roadsTick().catch(() => {}), 2500);
+  setInterval(() => detectTick(cam), 40);
   setInterval(() => poiTick(false), 5000);
   setTimeout(() => poiTick(false), 1500);
   setInterval(() => { const m = recMeta(); if (m && S.rec.active) m.sample(); }, 200);   // 5 Hz samples
@@ -72,6 +78,8 @@ function logMarkers() {
   const list = [];
   for (let i = 0; i < arOut.n; i++) { const k = markers[i]; list.push([k.poi, k.x, k.y, k.w, k.h, 0]); }
   for (let i = 0; i < arOut.ne; i++) { const k = edges[i]; list.push([k.poi, k.x, k.y, k.w, k.h, 1]); }
+  for (let i = 0; i < arOut.nj; i++) { const k = juncs[i]; list.push([k.poi, k.x, k.y, k.w, k.h, 4]); }
+  for (let i = 0; i < hits.nVeh; i++) { const k = hits.veh[i], v = k.poi; list.push([v, k.x, k.y, k.w, k.h, 3, { c: v.cls, s: Math.round(v.score * 100) / 100, d: isNum(v.dist) ? Math.round(v.dist) : null, b: isNum(v.brg) ? Math.round(v.brg) : null, v: isNum(v.rel) ? Math.round(v.rel * 10) / 10 : null }]); }
   if (S.settings.layers.map) for (let i = 0; i < hits.nMap; i++) { const k = hits.mapPois[i]; list.push([k.poi, k.x, k.y, k.w, k.h, 2]); }
   m.markers(list, L.W, L.H);
 }
@@ -103,6 +111,9 @@ function buildChips() {
   if (S.poi.status === 'cache') push('נקודות עניין מהמטמון');
   else if (S.poi.status === 'error' || S.poi.status === 'offline') push('נקודות עניין לא זמינות', 'warn');
   if (innerHeight > innerWidth) push('סובב את המכשיר לרוחב', 'warn');
+  if (S.settings.layers.det && DET.status === 'loading') push('טוען מודל זיהוי רכבים…');
+  else if (S.settings.layers.det && DET.status === 'error') push(DET.err, 'warn');
+  if ((S.settings.layers.street || S.settings.layers.junc) && (ROADS.status === 'error' || ROADS.status === 'offline') && !ROADS.ways.length) push('נתוני דרכים לא זמינים', 'warn');
   if (S.perf.level > 0) push('איכות מותאמת לביצועים');
   if (S.rec.warn) push(S.rec.warn, 'warn');
   chips.length = 0; chips.push(...c.slice(0, 5));
@@ -139,15 +150,18 @@ function onTap(p) {
   if (S.ui.card) {
     if (inR(p, hits.cardBox)) {
       const b = hits.card.find(h => inR(p, h)); if (!b) return;
+      const o = S.ui.card.obj;
       if (b.act === 'close') S.ui.card = null;
-      else { const u = b.act === 'gmaps' ? `https://www.google.com/maps/search/?api=1&query=${S.ui.card.poi.lat},${S.ui.card.poi.lon}` : cardLink(S.ui.card.poi)?.url; if (u) openExternal(u); }
+      else { const u = b.act === 'gmaps' ? `https://www.google.com/maps/search/?api=1&query=${o.lat},${o.lon}` : cardLink(o)?.url; if (u) openExternal(u); }
     } else S.ui.card = null;                                     // tap outside closes the card
     return;
   }
   if (S.settings.layers.alt && inR(p, hits.rec)) { toggleRecording(); return; }
-  for (let i = arOut.n - 1; i >= 0; i--) if (inR(p, markers[i])) return openCard(markers[i].poi);
-  for (let i = 0; i < arOut.ne; i++) if (inR(p, edges[i])) return openCard(edges[i].poi);
-  if (S.settings.layers.map) for (let i = 0; i < hits.nMap; i++) if (inR(p, hits.mapPois[i])) return openCard(hits.mapPois[i].poi);
+  for (let i = arOut.n - 1; i >= 0; i--) if (inR(p, markers[i])) return openCard(markers[i].poi, 'poi');
+  for (let i = arOut.nj - 1; i >= 0; i--) if (inR(p, juncs[i])) return openCard(juncs[i].poi, 'junc');
+  for (let i = 0; i < arOut.ne; i++) if (inR(p, edges[i])) return openCard(edges[i].poi, 'poi');
+  { let best = null, ba = Infinity; for (let i = 0; i < hits.nVeh; i++) { const h = hits.veh[i]; if (inR(p, h) && h.w * h.h < ba) { ba = h.w * h.h; best = h; } } if (best) return openCard(best.poi, 'veh'); }
+  if (S.settings.layers.map) for (let i = 0; i < hits.nMap; i++) if (inR(p, hits.mapPois[i])) return openCard(hits.mapPois[i].poi, 'poi');
   if (inMap(p)) {
     S.settings.mapMode = S.settings.mapMode === 'cog' ? 'north' : 'cog'; saveSettings(S.settings);
     const N = S.nav; if (N.valid) updateMap(N.lat, N.lon, S.settings.mapMode === 'cog' && isNum(N.cog) ? N.cog : 0, S.settings.mapZoom, true);
@@ -155,7 +169,7 @@ function onTap(p) {
     toast(S.settings.mapMode === 'cog' ? 'מפה: כיוון נסיעה למעלה' : 'מפה: צפון למעלה', false, 1200);
   }
 }
-function openCard(poi) { S.ui.card = { poi }; }
+function openCard(obj, type = 'poi') { S.ui.card = { type, obj }; }
 function openExternal(url) {
   if (S.rec.active) toast('מעבר לאפליקציה אחרת עלול להקפיא או לעצור את ההקלטה', true);
   window.open(url, '_blank', 'noopener');
@@ -235,7 +249,7 @@ const A = {
     if (path === 'theme' || path === 'mapType') { setMapTheme(); invalidatePanels(); }
     else if (path === 'recQuality') { if (!S.rec.active) { setCanvasSize(shortSide()); initMap(2 * L.map.r); } else toast('האיכות תחול בהקלטה הבאה'); }
     else if (path === 'cameraId') startCamera();
-    else if (path === 'demo') { S.settings.demo ? startDemo() : stopDemo(); S.poi.list = []; poiTick(true); }
+    else if (path === 'demo') { S.settings.demo ? startDemo() : stopDemo(); S.poi.list = []; ROADS.ways = []; ROADS.junctions = []; poiTick(true); }
     else if (path.startsWith('poiCats') || path === 'poiRadius') { poiGeometry(); arCandidates(); poiTick(true); }
     else if (path === 'headingOffset') { S.settings.headingCalibrated = true; saveSettings(S.settings); }
     if (path.startsWith('layers') || path === 'mapMode') recMeta()?.event(path, path === 'mapMode' ? S.settings.mapMode : S.settings.layers[path.split('.')[1]]);
@@ -273,5 +287,5 @@ window.addEventListener('offline', () => { S.online = false; });
 window.addEventListener('error', e => console.error('[oar]', e.message));
 window.addEventListener('unhandledrejection', e => console.error('[oar] rejection', e.reason));
 
-window.__oar = { S, A, toggleRecording, openCard, onTap };   // debug / automated tests
+window.__oar = { S, A, toggleRecording, openCard, onTap, cam };   // debug / automated tests
 boot();

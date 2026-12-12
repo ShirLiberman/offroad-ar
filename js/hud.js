@@ -4,7 +4,9 @@ import { S } from './state.js';
 import { D2R, wrap360, angDiff, isNum, fmtDist, fmtDur, fmtBytes, cardinalHe, metersPerPixel, mercX, mercY, clamp, now } from './util.js';
 import { trip, tripElapsed, tripAvg } from './trip.js';
 import { mapCache, view, ATTRIBUTION, mapOnlineState } from './map.js';
-import { markers, edges, arOut, arLayout } from './ar.js';
+import { markers, edges, juncs, arOut, arLayout, project } from './ar.js';
+import { R as ROADS, roadClassHe } from './roads.js';
+import { D as DET, predicted, CLASS_HE, relText } from './detect.js';
 import { CATS } from './poi.js';
 import { video } from './camera.js';
 
@@ -12,7 +14,7 @@ export const canvas = document.getElementById('screen');
 const ctx = canvas.getContext('2d', { alpha: false, desynchronized: false });
 export const L = {};            // layout (canvas px)
 export const cam = { W: 0, H: 0, F: 1, cx: 0, cy: 0, padR: 0, sx: 0, sy: 0, sw: 0, sh: 0, approx: true };
-export const hits = { rec: null, mapPois: [], nMap: 0, card: [], cardBox: null };
+export const hits = { rec: null, mapPois: [], nMap: 0, card: [], cardBox: null, veh: [], nVeh: 0 };
 const FONT = 'system-ui,"Noto Sans Hebrew","Segoe UI",sans-serif';
 let C = null;                    // palette
 const THEMES = {
@@ -101,6 +103,11 @@ function buildSprites() {
     const ig = ic.getContext('2d'); ig.font = `${4.4 * u}px ${FONT}`; ig.textAlign = 'center'; ig.textBaseline = 'middle'; ig.fillText(CATS[k].icon, sz / 2, sz / 2 + 0.2 * u);
     spr.icons[k] = ic;
   }
+  const jc = document.createElement('canvas'), js = Math.ceil(6 * u); jc.width = jc.height = js;
+  const jg = jc.getContext('2d'); jg.strokeStyle = '#ff9f1a'; jg.lineWidth = 1.1 * u; jg.lineCap = 'round';
+  jg.beginPath(); jg.moveTo(js / 2, 0.8 * u); jg.lineTo(js / 2, js - 0.8 * u); jg.moveTo(0.8 * u, js / 2); jg.lineTo(js - 0.8 * u, js / 2); jg.stroke();
+  jg.fillStyle = '#fff'; jg.beginPath(); jg.arc(js / 2, js / 2, 0.8 * u, 0, 2 * Math.PI); jg.fill();
+  spr.icons.junction = jc;
 }
 
 // ---------------- primitives ----------------
@@ -133,7 +140,9 @@ export function drawFrame() {
   const { W, H, u } = L, ly = S.settings.layers;
   ctx.textBaseline = 'alphabetic';
   drawVideo(W, H);
-  if (ly.ar) drawAR(u);
+  if (ly.det) drawVehicles(u); else hits.nVeh = 0;
+  if (ly.ar || ly.junc) drawAR(u); else { arOut.n = arOut.ne = arOut.nj = 0; }
+  if (ly.street) drawStreet(u);
   if (ly.speed) drawSpeed();
   if (ly.compass) drawTape();
   if (ly.incl) { drawIncl(L.pitch, true); drawIncl(L.roll, false); }
@@ -152,7 +161,7 @@ function drawVideo(W, H) {
     const s = Math.max(W / vw, H / vh), sw = W / s, sh = H / s, sx = (vw - sw) / 2, sy = (vh - sh) / 2;
     ctx.drawImage(video, sx, sy, sw, sh, 0, 0, W, H);
     cam.F = (Math.max(vw, vh) / 2) / Math.tan(hf / 2) * s;
-    Object.assign(cam, { sx, sy, sw, sh });
+    Object.assign(cam, { sx, sy, sw, sh, s });
   } else {
     const gr = ctx.createLinearGradient(0, 0, 0, H); // only when camera is missing
     gr.addColorStop(0, '#1b2733'); gr.addColorStop(0.5, '#2c3a44'); gr.addColorStop(1, '#3a3226');
@@ -167,16 +176,29 @@ function drawVideo(W, H) {
 // ---------------- AR ----------------
 function labelW(p) {
   if (p._lwu !== L.u) {
-    ctx.font = `600 ${2.9 * L.u}px ${FONT}`; const a = ctx.measureText(short(p.name || CATS[p.cat].he)).width;
+    ctx.font = `600 ${2.9 * L.u}px ${FONT}`; const a = ctx.measureText(short(nm(p))).width;
     ctx.font = `500 ${2.4 * L.u}px ${FONT}`; const b = ctx.measureText('00.0 ק״מ').width;
     p._lw = Math.max(a, b); p._lwu = L.u;
   }
   return p._lw;
 }
 const short = s => s.length > 22 ? s.slice(0, 21) + '…' : s;
+const nm = p => p.name || CATS[p.cat]?.he || 'צומת';
 function drawAR(u) {
   arLayout(cam, labelW, u, L.hud);
   ctx.textBaseline = 'alphabetic';
+  for (let i = 0; i < arOut.nj; i++) {
+    const m = juncs[i], p = m.poi, col = '#ff9f1a';
+    ctx.strokeStyle = col; ctx.lineWidth = 0.35 * u;
+    ctx.beginPath(); ctx.moveTo(m.ax, m.y + m.h); ctx.lineTo(m.ax, m.ay); ctx.stroke();
+    ctx.fillStyle = 'rgba(255,159,26,0.45)'; ctx.beginPath(); ctx.ellipse(m.ax, m.ay, 3 * u, 1 * u, 0, 0, 2 * Math.PI); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = C.marker; ctx.beginPath(); ctx.roundRect(m.x, m.y, m.w, m.h, 1.2 * u); ctx.fill();
+    ctx.strokeStyle = col; ctx.lineWidth = 0.25 * u; ctx.stroke();
+    ctx.drawImage(spr.icons.junction, m.x + m.w - 6.6 * u, m.y + (m.h - 6 * u) / 2);
+    const tx = m.x + m.w - 7.4 * u;
+    txt(ctx, short(nm(p)), tx, m.y + 4.2 * u, 2.9 * u, C.ink, 'right', 600, 'rtl');
+    txt(ctx, 'צומת · ' + fmtDist(p.dist), tx, m.y + 7.9 * u, 2.4 * u, C.dim, 'right', 500, 'rtl');
+  }
   for (let i = 0; i < arOut.n; i++) {
     const m = markers[i], p = m.poi, col = m.dir ? C.warn : C.acc;
     ctx.strokeStyle = col; ctx.lineWidth = 0.35 * u;
@@ -187,7 +209,7 @@ function drawAR(u) {
     ctx.strokeStyle = col; ctx.lineWidth = 0.25 * u; if (m.dir) ctx.setLineDash([0.8 * u, 0.6 * u]); ctx.stroke(); ctx.setLineDash([]);
     ctx.drawImage(spr.icons[p.cat], m.x + m.w - 6.6 * u, m.y + (m.h - 6 * u) / 2);
     const tx = m.x + m.w - 7.4 * u;
-    txt(ctx, short(p.name || CATS[p.cat].he), tx, m.y + 4.2 * u, 2.9 * u, C.ink, 'right', 600, 'rtl');
+    txt(ctx, short(nm(p)), tx, m.y + 4.2 * u, 2.9 * u, C.ink, 'right', 600, 'rtl');
     txt(ctx, fmtDist(p.dist), tx, m.y + 7.9 * u, 2.4 * u, C.dim, 'right', 500, 'rtl');
   }
   for (let i = 0; i < arOut.ne; i++) {
@@ -199,7 +221,7 @@ function drawAR(u) {
     const ix = e.side > 0 ? x + e.w - 9.4 * u : x + 3 * u;
     ctx.drawImage(spr.icons[p.cat], ix, y + (e.h - 6 * u) / 2);
     const tx = e.side > 0 ? ix - 0.8 * u : ix + 6.8 * u + labelW(p);
-    txt(ctx, short(p.name || CATS[p.cat].he), tx, y + 4.2 * u, 2.9 * u, C.ink, 'right', 600, 'rtl');
+    txt(ctx, short(nm(p)), tx, y + 4.2 * u, 2.9 * u, C.ink, 'right', 600, 'rtl');
     txt(ctx, fmtDist(p.dist), tx, y + 7.9 * u, 2.4 * u, C.dim, 'right', 500, 'rtl');
   }
 }
@@ -414,37 +436,115 @@ function drawChips() {
   });
 }
 
+// ---------------- detected vehicles ----------------
+const VCOL = { car: '#4fc3f7', motorcycle: '#ffca28', bus: '#ce93d8', truck: '#ce93d8' };
+const BX = { x: 0, y: 0, w: 0, h: 0 };
+function drawVehicles(u) {
+  hits.nVeh = 0;
+  const t = now();
+  for (const tr of DET.tracks) {
+    if (tr.hits < 2) continue;                         // suppress one-frame false positives
+    const b = predicted(tr, t, BX), col = VCOL[tr.cls] || C.acc, sel = S.ui.card?.obj === tr;
+    const c = Math.min(b.w, b.h) * 0.25;
+    ctx.strokeStyle = col; ctx.lineWidth = (sel ? 0.6 : 0.38) * u;
+    ctx.beginPath();
+    ctx.moveTo(b.x, b.y + c); ctx.lineTo(b.x, b.y); ctx.lineTo(b.x + c, b.y);
+    ctx.moveTo(b.x + b.w - c, b.y); ctx.lineTo(b.x + b.w, b.y); ctx.lineTo(b.x + b.w, b.y + c);
+    ctx.moveTo(b.x + b.w, b.y + b.h - c); ctx.lineTo(b.x + b.w, b.y + b.h); ctx.lineTo(b.x + b.w - c, b.y + b.h);
+    ctx.moveTo(b.x + c, b.y + b.h); ctx.lineTo(b.x, b.y + b.h); ctx.lineTo(b.x, b.y + b.h - c);
+    ctx.stroke();
+    if (sel) { ctx.fillStyle = 'rgba(255,255,255,0.08)'; ctx.fillRect(b.x, b.y, b.w, b.h); }
+    const lab = `${CLASS_HE[tr.cls] || ''} · ${fmtDist(tr.dist)}`;
+    ctx.font = `600 ${2.3 * u}px ${FONT}`; const lw = ctx.measureText(lab).width + 2 * u;
+    const ly = b.y > 4 * u ? b.y - 3.4 * u : b.y + 0.4 * u;
+    ctx.fillStyle = 'rgba(8,12,16,0.7)'; ctx.fillRect(b.x, ly, lw, 3 * u);
+    txt(ctx, lab, b.x + lw - u, ly + 2.3 * u, 2.3 * u, col, 'right', 600, 'rtl');
+    const h = hits.veh[hits.nVeh] || (hits.veh[hits.nVeh] = {}); h.poi = tr; h.x = b.x; h.y = Math.min(b.y, ly); h.w = Math.max(b.w, lw); h.h = b.h + (b.y - h.y); hits.nVeh++;
+  }
+}
+
+// ---------------- street name painted on the road ahead ----------------
+const SP = { x: 0, y: 0, z: 0 };
+function drawStreet(u) {
+  const name = ROADS.street;
+  let sub = '';
+  if (name && ROADS.nextJunc) sub = `צומת בעוד ${fmtDist(ROADS.nextJunc.d)}`;
+  const text = name || (ROADS.ways.length ? 'מחוץ לדרכים ממופות' : null);
+  if (!text) return;
+  ctx.font = `700 ${3.4 * u}px ${FONT}`; const tw = ctx.measureText(text).width;
+  ctx.font = `500 ${2.2 * u}px ${FONT}`; const sw = sub ? ctx.measureText(sub).width : 0;
+  const w = Math.max(tw, sw) + 5 * u, h = sub ? 8 * u : 5.4 * u;
+  let x = (L.W - w) / 2, y = L.coords.y - h - 1.5 * u, onRoad = false;
+  // anchor on the road plane ~16 m ahead of the camera when orientation is known
+  if (S.ori.status === 'ok' && S.cam.status === 'ok' && isNum(S.ori.heading)) {
+    const D = 16, el = -Math.atan2(S.settings.camHeight || 1.3, D) * 180 / Math.PI;
+    if (project(S.ori.heading, el, SP) && SP.y > L.H * 0.45) { x = clamp(SP.x - w / 2, L.u, L.W - w - L.u); y = Math.min(SP.y - h / 2, L.coords.y - h - 1.5 * u); onRoad = true; }
+  }
+  ctx.save();
+  if (onRoad) { ctx.translate(x + w / 2, y + h); ctx.transform(1, 0, 0, 0.82, 0, 0); ctx.translate(-(x + w / 2), -(y + h)); }
+  ctx.fillStyle = name ? 'rgba(12,60,30,0.78)' : 'rgba(8,12,16,0.6)';
+  ctx.beginPath(); ctx.roundRect(x, y, w, h, 1.2 * u); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = 0.25 * u; ctx.stroke();
+  txt(ctx, text, x + w / 2, y + 4 * u, 3.4 * u, name ? '#fff' : C.dim, 'center', 700, 'rtl');
+  if (sub) txt(ctx, sub, x + w / 2, y + 7 * u, 2.2 * u, '#cfe8d4', 'center', 500, 'rtl');
+  ctx.restore();
+}
+
 // ---------------- info card (drawn into the recording) ----------------
 function drawCard() {
   hits.card.length = 0; hits.cardBox = null;
   const cd = S.ui.card; if (!cd) return;
-  const p = cd.poi, u = L.u, N = S.nav, compact = N.valid && isNum(N.speed) && N.speed > 10 / 3.6;
+  const p = cd.obj, u = L.u, N = S.nav, moving = N.valid && isNum(N.speed) && N.speed > 10 / 3.6;
   const w = 62 * u, rows = [];
-  rows.push(['סוג', CATS[p.cat].he]);
-  rows.push(['מרחק', fmtDist(p.dist)]);
-  rows.push(['אזימוט', isNum(p.brg) ? `${Math.round(p.brg)}° ${cardinalHe(p.brg)} (צפון אמיתי)` : '—']);
-  if (!compact) {
-    rows.push(['קואורדינטות', `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}${p.approx ? ' (מרכז)' : ''}`]);
-    if (isNum(p.ele)) rows.push(['גובה', `${Math.round(p.ele)} מ׳ (OSM)`]);
-    const d = p.tags['description:he'] || p.tags.description; if (d) rows.push(['תיאור', d.length > 70 ? d.slice(0, 69) + '…' : d]);
+  let title, icon, buttons = [], note = '';
+  if (cd.type === 'veh') {
+    const gone = !DET.tracks.includes(p);
+    title = CLASS_HE[p.cls] || 'רכב'; icon = null;
+    rows.push(['ודאות זיהוי', `${Math.round(p.score * 100)}%`]);
+    rows.push(['מרחק משוער', fmtDist(p.dist)]);
+    rows.push(['כיוון', isNum(p.brg) ? `${Math.round(p.brg)}° ${cardinalHe(p.brg)}` : '—']);
+    rows.push(['תנועה יחסית', relText(p.rel)]);
+    rows.push(['במעקב', `${((p.t - p.born) / 1000).toFixed(1)} ש׳${gone ? ' · יצא מהתמונה' : ''}`]);
+    note = 'הערכה מתוך התמונה בלבד · ללא זיהוי לוחית או נהג';
+  } else if (cd.type === 'junc') {
+    title = 'צומת'; icon = spr.icons.junction;
+    rows.push(['דרכים', p.names.join(' / ')]);
+    rows.push(['סוג', [...new Set(p.classes.map(roadClassHe))].join(', ')]);
+    rows.push(['מרחק', fmtDist(p.dist)]);
+    rows.push(['אזימוט', isNum(p.brg) ? `${Math.round(p.brg)}° ${cardinalHe(p.brg)}` : '—']);
+    rows.push(['קואורדינטות', `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}`]);
+    if (!moving) buttons.push(['Google Maps', 'gmaps']);
+    note = 'מקור: OpenStreetMap';
+  } else {
+    title = p.name || CATS[p.cat].he; icon = spr.icons[p.cat];
+    rows.push(['סוג', CATS[p.cat].he]);
+    rows.push(['מרחק', fmtDist(p.dist)]);
+    rows.push(['אזימוט', isNum(p.brg) ? `${Math.round(p.brg)}° ${cardinalHe(p.brg)} (צפון אמיתי)` : '—']);
+    if (!moving) {
+      rows.push(['קואורדינטות', `${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}${p.approx ? ' (מרכז)' : ''}`]);
+      if (isNum(p.ele)) rows.push(['גובה', `${Math.round(p.ele)} מ׳ (OSM)`]);
+      const d = p.tags['description:he'] || p.tags.description; if (d) rows.push(['תיאור', d.length > 70 ? d.slice(0, 69) + '…' : d]);
+      buttons.push(['Google Maps', 'gmaps']);
+      const link = cardLink(p); if (link) buttons.push([link.label, 'link']);
+    }
   }
-  const h = 9 * u + rows.length * 4.2 * u + (compact ? 4 * u : 8 * u);
+  if (moving && cd.type !== 'veh') note = 'פרטים נוספים ופעולות – בעצירה';
+  const h = 9 * u + rows.length * 4.2 * u + (buttons.length ? 8 * u : 4 * u);
   const x = (L.W - w) / 2, y = Math.max(L.u * 14, (L.H - h) / 2 - 6 * u);
   hits.cardBox = { x, y, w, h };
   ctx.fillStyle = 'rgba(10,14,18,0.9)'; ctx.beginPath(); ctx.roundRect(x, y, w, h, 2 * u); ctx.fill();
-  ctx.strokeStyle = C.acc; ctx.lineWidth = 0.25 * u; ctx.stroke();
-  ctx.drawImage(spr.icons[p.cat], x + w - 7.5 * u, y + 1.2 * u);
-  txt(ctx, short(p.name || CATS[p.cat].he), x + w - 8.5 * u, y + 5.6 * u, 3.4 * u, C.ink, 'right', 700, 'rtl');
+  ctx.strokeStyle = cd.type === 'veh' ? (VCOL[p.cls] || C.acc) : cd.type === 'junc' ? '#ff9f1a' : C.acc; ctx.lineWidth = 0.25 * u; ctx.stroke();
+  if (icon) ctx.drawImage(icon, x + w - 7.5 * u, y + 1.2 * u);
+  txt(ctx, short(title), x + w - (icon ? 8.5 : 2.5) * u, y + 5.6 * u, 3.4 * u, C.ink, 'right', 700, 'rtl');
   let yy = y + 10.5 * u;
-  for (const [k, v] of rows) { txt(ctx, k, x + w - 2.5 * u, yy, 2.3 * u, C.dim, 'right', 500, 'rtl'); txt(ctx, v, x + w - 16 * u, yy, 2.4 * u, C.ink, 'right', 500, 'rtl'); yy += 4.2 * u; }
-  const btn = (label, act, bx) => { const bw = 17 * u, bh = 5 * u, by = y + h - bh - 1.6 * u; ctx.fillStyle = '#1d2731'; ctx.beginPath(); ctx.roundRect(bx, by, bw, bh, u); ctx.fill(); txt(ctx, label, bx + bw / 2, by + 3.4 * u, 2.3 * u, C.ink, 'center', 600, 'rtl'); hits.card.push({ act, x: bx, y: by, w: bw, h: bh }); };
-  // close "x"
+  for (const [k, v] of rows) { txt(ctx, k, x + w - 2.5 * u, yy, 2.3 * u, C.dim, 'right', 500, 'rtl'); const vs = String(v); txt(ctx, vs.length > 40 ? vs.slice(0, 39) + '…' : vs, x + w - 16 * u, yy, 2.4 * u, C.ink, 'right', 500, 'rtl'); yy += 4.2 * u; }
   txt(ctx, '✕', x + 2.5 * u, y + 5 * u, 3 * u, C.dim, 'left', 600); hits.card.push({ act: 'close', x, y, w: 8 * u, h: 8 * u });
-  if (compact) txt(ctx, 'פרטים נוספים ופעולות – בעצירה', x + w / 2, y + h - 2.4 * u, 2.2 * u, C.warn, 'center', 500, 'rtl');
-  else {
-    btn('Google Maps', 'gmaps', x + w - 19 * u);
-    const link = cardLink(p); if (link) btn(link.label, 'link', x + w - 38 * u);
-  }
+  buttons.forEach(([label, act], i) => {
+    const bw = 17 * u, bh = 5 * u, bx = x + w - 19 * u * (i + 1), by = y + h - bh - 1.6 * u;
+    ctx.fillStyle = '#1d2731'; ctx.beginPath(); ctx.roundRect(bx, by, bw, bh, u); ctx.fill();
+    txt(ctx, label, bx + bw / 2, by + 3.4 * u, 2.3 * u, C.ink, 'center', 600, 'rtl'); hits.card.push({ act, x: bx, y: by, w: bw, h: bh });
+  });
+  if (note && !buttons.length) txt(ctx, note, x + w / 2, y + h - 1.8 * u, 2.1 * u, moving && cd.type !== 'veh' ? C.warn : C.dim, 'center', 500, 'rtl');
 }
 export function cardLink(p) {
   const t = p.tags || {};
@@ -456,4 +556,4 @@ export function cardLink(p) {
   if (/^[nwr]\d+$/.test(p.id)) return { label: 'OSM', url: `https://www.openstreetmap.org/${{ n: 'node', w: 'way', r: 'relation' }[p.id[0]]}/${p.id.slice(1)}` };
   return null;
 }
-export { arOut, markers, edges };
+export { arOut, markers, edges, juncs };

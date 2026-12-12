@@ -1,5 +1,5 @@
 // Local storage: IndexedDB (records, metadata, POI cache, fallback video chunks) + OPFS (video segments).
-const DB_NAME = 'offroad-ar', DB_VER = 1;
+const DB_NAME = 'offroad-ar', DB_VER = 2;
 let dbp = null;
 export function db() {
   if (dbp) return dbp;
@@ -12,6 +12,7 @@ export function db() {
       if (!d.objectStoreNames.contains('chunks')) d.createObjectStore('chunks', { keyPath: ['recId', 'seq'] });
       if (!d.objectStoreNames.contains('poi')) d.createObjectStore('poi', { keyPath: 'key' });
       if (!d.objectStoreNames.contains('kv')) d.createObjectStore('kv', { keyPath: 'k' });
+      if (!d.objectStoreNames.contains('roads')) d.createObjectStore('roads', { keyPath: 'key' });
     };
     r.onsuccess = () => res(r.result);
     r.onerror = () => rej(r.error);

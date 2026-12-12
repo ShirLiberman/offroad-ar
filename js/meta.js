@@ -5,6 +5,7 @@ import { put, getAllFor } from './store.js';
 import { trip } from './trip.js';
 import { LAYERS } from './settings.js';
 import { isNum } from './util.js';
+import { R as ROADS } from './roads.js';
 
 const r1 = v => isNum(v) ? Math.round(v * 10) / 10 : null;
 const r4 = v => Math.round(v * 10000) / 10000;
@@ -27,7 +28,7 @@ export class MetaWriter {
       sp: N.valid ? r1(N.speed) : null, d: Math.round(trip.dist - st.dist0), cog: r1(N.cog), cs: N.cogState,
       hd: o.status === 'ok' ? r1(o.heading) : null, ce: o.status === 'ok' ? r1(o.camElev) : null,
       pi: r1(T.pitch), ro: r1(T.roll), to: T.ok ? 1 : 0, ac: N.valid ? r1(N.acc) : null, al: N.valid ? r1(N.alt) : null,
-      g: !N.valid ? 'none' : N.stale ? 'stale' : 'ok', mm: S.settings.mapMode, z: r1(S.settings.mapZoom), ly,
+      g: !N.valid ? 'none' : N.stale ? 'stale' : 'ok', mm: S.settings.mapMode, z: r1(S.settings.mapZoom), ly, st: ROADS.street || null,
     });
     if (N.valid && !N.stale && isNum(N.speed)) {
       if (N.speedSrc === 'gnss' && N.acc <= 25) st.maxSpeed = Math.max(st.maxSpeed, N.speed);
@@ -39,19 +40,19 @@ export class MetaWriter {
   /** on-screen interactive objects, normalised 0-1 to the recorded frame; logged when they change (<=10 Hz) */
   markers(list, W, H) {
     const t = this.t();
-    const m = list.map(([p, x, y, w, h, kind]) => [p.id, r4(x / W), r4(y / H), r4(w / W), r4(h / H), kind]);
-    const sig = m.map(a => a[0] + (a[1] * 200 | 0) + ':' + (a[2] * 200 | 0)).join('|');
+    const m = list.map(([p, x, y, w, h, kind, extra]) => extra ? [p.id, r4(x / W), r4(y / H), r4(w / W), r4(h / H), kind, extra] : [p.id, r4(x / W), r4(y / H), r4(w / W), r4(h / H), kind]);
+    const sig = m.map(a => a[0] + (a[1] * 200 | 0) + ':' + (a[2] * 200 | 0) + ':' + (a[3] * 200 | 0)).join('|');
     if (sig === this.lastSig && t - this.lastMarkT < 5) return;
     this.lastSig = sig; this.lastMarkT = t;
     this.push({ t, k: 'm', m });
-    for (const [p] of list) if (!this.pois.has(p.id)) {
+    for (const [p, , , , , kind] of list) if (kind !== 3 && !this.pois.has(p.id)) {
       this.pois.add(p.id);
-      this.push({ t, k: 'p', id: p.id, d: { name: p.name, nameOrig: p.nameOrig, cat: p.cat, lat: p.lat, lon: p.lon, ele: p.ele, tags: p.tags, approx: p.approx } });
+      this.push({ t, k: 'p', id: p.id, d: kind === 4 ? { type: 'junc', names: p.names, classes: p.classes, lat: p.lat, lon: p.lon } : { name: p.name, nameOrig: p.nameOrig, cat: p.cat, lat: p.lat, lon: p.lon, ele: p.ele, tags: p.tags, approx: p.approx } });
     }
   }
-  card(open, poi, box, W, H) {
+  card(open, poi, box, W, H, type) {
     const t = this.t();
-    if (open) { this.push({ t, k: 'c', a: 'open', id: poi.id, b: [r4(box.x / W), r4(box.y / H), r4(box.w / W), r4(box.h / H)] }); this.openCard = poi.id; }
+    if (open && box) { this.push({ t, k: 'c', a: 'open', id: poi.id, type, b: [r4(box.x / W), r4(box.y / H), r4(box.w / W), r4(box.h / H)] }); this.openCard = poi.id; }
     else if (this.openCard) { this.push({ t, k: 'c', a: 'close', id: this.openCard }); this.openCard = null; }
   }
   event(e, v) { this.push({ t: this.t(), k: 'u', e, v }); }

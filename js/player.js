@@ -6,12 +6,14 @@ import { loadMeta, atTime, statsFromSamples } from './meta.js';
 import { makeZip, readZip } from './zip.js';
 import { CATS } from './poi.js';
 import { cardLink } from './hud.js';
+import { CLASS_HE, relText } from './detect.js';
+import { roadClassHe } from './roads.js';
 import { toast } from './ui.js';
 import { esc, fmtDur, fmtDist, haversine, bearing, cardinalHe, isNum, fmtBytes } from './util.js';
 
 const $ = id => document.getElementById(id);
 const root = $('player'), v = $('plVideo'), hitsEl = $('plHits'), card = $('plCard'), seek = $('plSeek');
-let rec = null, M = null, url = null, dur = 0, raf = 0, lastKey = '', onExit = null;
+let rec = null, M = null, url = null, dur = 0, raf = 0, lastKey = '', onExit = null, curList = [];
 
 export async function openPlayer(id, exitCb) {
   onExit = exitCb;
@@ -57,9 +59,11 @@ function updateHits() {
   const ci = atTime(M.c, t), cOpen = ci >= 0 && M.c[ci].a === 'open' ? M.c[ci] : null;
   const key = (i) + ':' + (ci) + ':' + v.clientWidth + 'x' + v.clientHeight;
   if (key === lastKey) return; lastKey = key;
-  const r = videoRect();
+  const r = videoRect(); curList = list;
   const mk = (x, y, w, h, id, title) => `<button class="hit" data-id="${esc(id)}" title="${esc(title)}" style="left:${r.x + x * r.w}px;top:${r.y + y * r.h}px;width:${w * r.w}px;height:${h * r.h}px"></button>`;
-  let html = list.map(([id, x, y, w, h]) => mk(x, y, w, h, id, M.p[id]?.name || '')).join('');
+  // vehicle boxes first (bottom of the stack); labels drawn over them in the video stay on top here too; smaller wins
+  const ord = [...list].sort((a, b) => (b[5] === 3) - (a[5] === 3) || b[3] * b[4] - a[3] * a[4]);
+  let html = ord.map(([id, x, y, w, h, kind]) => mk(x, y, w, h, id, kind === 3 ? 'רכב' : M.p[id]?.name || M.p[id]?.names?.join(' / ') || '')).join('');
   if (cOpen) html += mk(cOpen.b[0], cOpen.b[1], cOpen.b[2], cOpen.b[3], cOpen.id, 'כרטיס מידע');
   hitsEl.innerHTML = html;
 }
@@ -68,7 +72,9 @@ $('plStage').addEventListener('click', e => { if (!e.target.closest('.hit') && !
 
 function sampleAt(t) { const i = atTime(M.s, t); return i >= 0 ? M.s[i] : null; }
 function showCard(id) {
+  if (id[0] === 'v') return showVehicle(id);
   const p = M.p[id]; if (!p) return;
+  if (p.type === 'junc') return showJunction(id, p);
   const s = sampleAt(T()), here = s && isNum(s.la);
   const d = here ? haversine(s.la, s.lo, p.lat, p.lon) : null, b = here ? bearing(s.la, s.lo, p.lat, p.lon) : null;
   const link = cardLink({ ...p, id }), desc = p.tags?.['description:he'] || p.tags?.description;
@@ -84,6 +90,27 @@ function showCard(id) {
   card.classList.remove('hidden');
 }
 
+function showVehicle(id) {
+  const e = curList.find(a => a[0] === id), x = e && e[6];
+  card.innerHTML = `<h3>${esc(CLASS_HE[x?.c] || 'רכב')}</h3>
+    ${x ? `<div class="kv">ודאות זיהוי: ${Math.round(x.s * 100)}%</div>
+    <div class="kv">מרחק משוער: ${fmtDist(x.d)} · כיוון: ${isNum(x.b) ? x.b + '° ' + cardinalHe(x.b) : '—'}</div>
+    <div class="kv">תנועה יחסית: ${relText(x.v)}</div>` : '<div class="kv">אין נתוני זיהוי לרגע זה</div>'}
+    <div class="kv" style="margin-top:6px">הערכה מתוך התמונה בזמן ההקלטה · ללא זיהוי לוחית או נהג</div>`;
+  card.classList.remove('hidden');
+}
+function showJunction(id, p) {
+  const s = sampleAt(T()), here = s && isNum(s.la);
+  const d = here ? haversine(s.la, s.lo, p.lat, p.lon) : null, b = here ? bearing(s.la, s.lo, p.lat, p.lon) : null;
+  card.innerHTML = `<h3>צומת</h3>
+    <div class="kv">דרכים: ${esc(p.names.join(' / '))}</div>
+    <div class="kv">סוג: ${esc([...new Set(p.classes.map(roadClassHe))].join(', '))}</div>
+    <div class="kv">מרחק ברגע זה בהקלטה: ${fmtDist(d)} · אזימוט: ${isNum(b) ? Math.round(b) + '° ' + cardinalHe(b) : '—'}</div>
+    <div class="kv" dir="ltr" style="text-align:right">${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}</div>
+    <div class="acts"><a href="https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lon}" target="_blank" rel="noopener">Google Maps</a></div>
+    <div class="kv" style="margin-top:6px">מקור: © OpenStreetMap contributors</div>`;
+  card.classList.remove('hidden');
+}
 function updateUi() {
   if (!M) return;
   const t = T(), total = isFinite(v.duration) && v.duration > 0 ? v.duration : dur;
@@ -93,7 +120,7 @@ function updateUi() {
   const row = (k, val) => `<div><span>${k}</span><span>${val}</span></div>`;
   const f = (x, d = 0, u = '') => isNum(x) ? x.toFixed(d) + u : '—';
   $('plData').innerHTML = s ? [
-    row('זמן', fmtDur(s.t)), row('מהירות', isNum(s.sp) ? Math.round(s.sp * 3.6) + ' קמ״ש' : '—'),
+    row('זמן', fmtDur(s.t)), row('רחוב', esc(s.st || '—')), row('מהירות', isNum(s.sp) ? Math.round(s.sp * 3.6) + ' קמ״ש' : '—'),
     row('מרחק מתחילת ההקלטה', (s.d / 1000).toFixed(2) + ' ק״מ'), row('COG', isNum(s.cog) ? Math.round(s.cog) + '°' + (s.cs !== 'ok' ? ' (שמור)' : '') : '—'),
     row('כיוון מצלמה', f(s.hd, 0, '°')), row('שיפוע אורכי', f(s.pi, 1, '°') + (s.to ? '' : ' (לא אמין)')), row('שיפוע צידי', f(s.ro, 1, '°') + (s.to ? '' : ' (לא אמין)')),
     row('גובה (אליפסואיד)', f(s.al, 0, ' מ׳')), row('דיוק מיקום', isNum(s.ac) ? '±' + Math.round(s.ac) + ' מ׳' : '—'),

@@ -1,0 +1,1 @@
+MediaPipe Tasks Vision 0.10.35 - Apache License 2.0 - https://github.com/google-ai-edge/mediapipe

@@ -39,3 +39,18 @@ export function demoPois() {
     return { id: 'demo' + i, cat, lat, lon, name: `נקודת הדגמה ${i + 1}`, nameOrig: '', ele: cat === 'peak' ? 600 + i * 10 : null, tags: { description: 'נקודה מדומה – מצב הדגמה' }, approx: false };
   });
 }
+
+/** demo road network (clearly fake names): ring road along the demo loop + 4 radial dirt roads */
+export function demoRoadsJson() {
+  const els = [], nid = (a, r) => 1e6 + a * 10000 + r;
+  const node = (id, a, r) => { const p = { lat: C0.lat + Math.cos(a * D2R) * r / 111320, lon: C0.lon + Math.sin(a * D2R) * r / (111320 * Math.cos(C0.lat * D2R)) }; els.push({ type: 'node', id, ...p }); return id; };
+  const ring = [];
+  for (let a = 0; a < 360; a += 10) ring.push(node(nid(a, RAD), a, RAD));
+  ring.push(ring[0]);
+  els.push({ type: 'way', id: 1, nodes: ring, tags: { highway: 'secondary', name: 'כביש ההדגמה (מדומה)' } });
+  [0, 30, 60, 90, 120, 150, 180, 210, 240, 270, 300, 330].forEach((a, i) => {
+    const ids = [node(nid(a, 300), a, 300), node(nid(a, 800), a, 800), nid(a, RAD), node(nid(a, 1700), a, 1700), node(nid(a, 2300), a, 2300)];
+    els.push({ type: 'way', id: 10 + i, nodes: ids, tags: { highway: 'track', name: `דרך עפר מדומה ${i + 1}` } });
+  });
+  return { elements: els };
+}

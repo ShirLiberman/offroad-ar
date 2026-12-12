@@ -9,6 +9,8 @@ import * as store from './store.js';
 import { rates } from './sensors.js';
 import { esc, fmtBytes, fmtDur, sleep, isNum } from './util.js';
 import { ATTRIBUTION } from './map.js';
+import { D as DET } from './detect.js';
+import { R as ROADS } from './roads.js';
 
 let A = {};                                   // actions injected by main.js
 export function bindActions(a) { A = a; }
@@ -28,7 +30,7 @@ function bindSettings(root) {
     el.addEventListener(ev, () => {
       const p = el.dataset.set;
       let v = el.type === 'checkbox' ? el.checked : el.type === 'range' ? +el.value : el.value;
-      if (['poiRadius', 'arMax', 'storageLimitGB'].includes(p)) v = +v;
+      if (['poiRadius', 'arMax', 'storageLimitGB', 'detMinScore'].includes(p)) v = +v;
       setPath(p, v); saveSettings(S.settings);
       const out = root.querySelector(`[data-out="${p}"]`); if (out) out.textContent = v + (out.textContent.replace(/^[-\d.]+/, ''));
       A.applySettings && A.applySettings(p);
@@ -71,6 +73,11 @@ export async function showSettings() {
     ${rng('hfov', 'FOV אופקי של המצלמה', 30, 120, 0.5, s.hfov, '°')}
     ${ck('fovCalibrated', 'FOV אומת מול נקודה מוכרת', s.fovCalibrated)}
     <p class="note">כיול FOV: כוון לנקודת עניין מוכרת בקצה התמונה והזז את המחוון עד שהסמן מתיישב עליה. עד לאימות, מיקום סמני AR מסומן כמשוער.</p>
+    ${rng('camHeight', 'גובה המצלמה מעל הכביש', 0.6, 3, 0.05, s.camHeight, ' מ׳')}
+    <p class="note">משמש להצבת שם הרחוב והצמתים על מישור הכביש ולהערכת מרחק לרכבים.</p>
+    <div class="grp">זיהוי רכבים</div>
+    ${sel('detMinScore', 'סף ודאות', [[0.4, '40%'], [0.5, '50%'], [0.6, '60%'], [0.7, '70%']], s.detMinScore)}
+    <p class="note">זיהוי רכבים, אופנועים, משאיות ואוטובוסים מתבצע בטלפון בלבד (EfficientDet-Lite0). המודל נטען מהאינטרנט בפעם הראשונה ונשמר לשימוש ללא רשת. מרחקים ומהירות יחסית הם הערכה. מגדיל צריכת סוללה – ניתן לכבות בשכבות.</p>
     <div class="grp">מצלמה והקלטה</div>
     ${sel('cameraId', 'מצלמה', camOpts, s.cameraId)}
     ${sel('recQuality', 'איכות הקלטה', [['1080', '1080p · 4 Mbps'], ['720', '720p · 2.5 Mbps (חיסכון)']], s.recQuality)}
@@ -90,7 +97,7 @@ export async function showSettings() {
     <div class="row"><label>אשף הגדרה ראשונית</label><button data-act="wizard">הפעל שוב</button></div>
     <div class="row"><label>איפוס כל ההגדרות</label><button class="danger" data-act="resetSettings">איפוס</button></div>
     <div class="grp">מידע ורישוי</div>
-    <p class="note">מפה: ${esc(ATTRIBUTION)}. נקודות עניין: נתוני OpenStreetMap (ODbL) דרך Overpass API. מנוע מפות: MapLibre GL JS (BSD-3).</p>
+    <p class="note">מפה: ${esc(ATTRIBUTION)}. נקודות עניין, רחובות וצמתים: נתוני OpenStreetMap (ODbL) דרך Overpass API. זיהוי: MediaPipe Tasks Vision ו-EfficientDet-Lite0 (Apache 2.0). מנוע מפות: MapLibre GL JS (BSD-3).</p>
     <p class="note">מדי השיפוע מיועדים לתצוגה בלבד ואינם מערכת בטיחות להערכת סכנת התהפכות. סמני AR מייצגים מיקום גאוגרפי ואינם מבטיחים שהאובייקט נראה בפועל או שאינו מוסתר.</p>
   `, bindSettings);
 }
@@ -142,6 +149,8 @@ export async function showDiag() {
     ['אוריינטציה יחסית (שיפוע)', r.rel > 0 ? ok(true, `${r.rel.toFixed(0)} Hz`) : S.tilt.status === 'ok' ? ok(true, 'מתוך האוריינטציה המוחלטת') : ok(false)],
     ['תאוצה (Device Motion)', r.motion > 0 ? ok(true, `${r.motion.toFixed(0)} Hz`) : ok(false)],
     ['WebGL (מפה)', ok(gl)],
+    ['זיהוי רכבים', DET.status === 'ok' ? ok(true, `${DET.delegate} · ${DET.ms.toFixed(0)} ms לפריים · ${DET.hz.toFixed(1)} Hz`) : DET.status === 'loading' ? 'טוען מודל…' : ok(false, esc(DET.err || DET.status))],
+    ['נתוני דרכים', ROADS.ways.length ? ok(true, `${ROADS.ways.length} דרכים · ${ROADS.junctions.length} צמתים · ${ROADS.status === 'cache' ? 'מהמטמון' : 'מהרשת'}`) : ok(false, esc(ROADS.err || ROADS.status))],
     ['מפה', esc(S.map.status)],
     ['OPFS', ok(await store.opfsAvailable(), (await store.opfsAvailable()) ? 'זמין' : 'לא זמין – גיבוי IndexedDB')],
     ['Wake Lock', ok('wakeLock' in navigator)],

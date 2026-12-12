@@ -3,6 +3,7 @@ const KEY = 'oar.settings.v1';
 export const LAYERS = [
   ['speed', 'מהירות ומרחק'], ['compass', 'סרגל מצפן'], ['incl', 'מדי שיפוע'],
   ['map', 'מפה עגולה'], ['coords', 'קואורדינטות'], ['alt', 'גובה, דיוק והקלטה'], ['ar', 'נקודות עניין AR'],
+  ['street', 'שם רחוב על הכביש'], ['junc', 'צמתים AR'], ['det', 'זיהוי רכבים ואופנועים'],
 ];
 export const DEFAULTS = {
   setupDone: false,
@@ -11,7 +12,9 @@ export const DEFAULTS = {
   mapZoom: 14.5,
   theme: 'day',              // 'day' | 'night'
   mapType: 'terrain',        // 'terrain' | 'simple'
-  layers: { speed: true, compass: true, incl: true, map: true, coords: true, alt: true, ar: true },
+  layers: { speed: true, compass: true, incl: true, map: true, coords: true, alt: true, ar: true, street: true, junc: true, det: true },
+  camHeight: 1.3,            // camera height above ground (m) - for road-plane projection
+  detMinScore: 0.5,          // minimum detector confidence
   recQuality: '1080',        // '1080' | '720'
   cameraId: '',
   hfov: 66,                  // horizontal FOV (deg) of the camera's native frame - ESTIMATE until calibrated

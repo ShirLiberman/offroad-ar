@@ -23,6 +23,9 @@ export const DEFAULTS = {
   headingCalibrated: false,
   tiltRef: null,             // [x,y,z] device-frame "up" at zero calibration
   tiltCalibrated: false,
+  oriSource: 'auto',         // 'auto' (sensor, else GNSS course) | 'sensor' | 'cog' (GNSS course + mount angles)
+  mountYaw: 0,               // deg: camera axis relative to vehicle axis (+ = camera points right) - COG mode
+  mountPitch: 0,             // deg: camera elevation (+ = up) when no gravity sensor - COG mode
   poiRadius: 5000,
   poiCats: { peak: true, viewpoint: true, spring: true, stream: true, nature: true, camp: true, historic: true, place: true, food: false, fuel: true, tourism: true, trailhead: true },
   arMax: 12,

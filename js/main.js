@@ -1,7 +1,7 @@
 // Orchestration: startup, state machine, timers, input, adaptive quality, lifecycle.
 import { S } from './state.js';
 import { saveSettings, resetSettings } from './settings.js';
-import { startGeo, startOrientation, sensorTick, requestSensorPermission, currentUpDevice } from './sensors.js';
+import { startGeo, startOrientation, sensorTick, requestSensorPermission, currentUpDevice, vehicleOriUpdate, detectBrowser } from './sensors.js';
 import { navTick, resetTrip, saveTripNow } from './trip.js';
 import { startCamera } from './camera.js';
 import { initMap, updateMap, setMapTheme, mapOnlineState } from './map.js';
@@ -24,6 +24,7 @@ let wakeLock = null, started = false;
 // ---------------- startup ----------------
 async function boot() {
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('service-worker.js').catch(() => {});
+  detectBrowser();
   setCanvasSize(shortSide());
   initMap(2 * L.map.r);
   document.getElementById('toolbar').classList.remove('hidden');
@@ -48,6 +49,7 @@ function frame(ts) {
   if (S.app === 'playback') return;                    // compositor idle while reviewing (recording is blocked then)
   if (ts - lastFrame < 1000 / 30 - 4) return;
   lastFrame = ts;
+  vehicleOriUpdate();                                   // smooth COG-based camera heading at render rate
   drawFrame(); frames++;
   // card open/close events for metadata (box is known only after drawing)
   const m = recMeta(), cid = S.ui.card ? S.ui.card.obj.id : null;
@@ -94,6 +96,13 @@ function adaptQuality() {
   if (fastFor >= 30 && S.perf.level > 0) { S.perf.level--; fastFor = 0; }
 }
 
+// short failure reason + retry countdown for network-backed layers, e.g. " · 429 · שוב בעוד 40ש"
+function errTag(o) {
+  if (!navigator.onLine || !o.err) return '';
+  const code = (o.err.match(/HTTP (\d+)/) || [])[1] || (/זמן/.test(o.err) ? 'זמן' : /CORS|רשת/.test(o.err) ? 'רשת' : 'שרת');
+  const s = o.retryAt ? Math.max(0, Math.round((o.retryAt - Date.now()) / 1000)) : 0;
+  return ` · ${code}${s ? ` · שוב בעוד ${s}ש` : ''}`;
+}
 function buildChips() {
   const c = [], N = S.nav, push = (text, level = 'info') => c.push({ text, level });
   if (S.demo) push('מצב הדגמה – נתונים מדומים', 'demo');
@@ -103,17 +112,19 @@ function buildChips() {
   else if (N.stale) push('מיקום לא עדכני', 'warn');
   else if (N.acc > 25) push('דיוק GNSS נמוך', 'warn');
   if (N.jumpRejected) push('קפיצת GNSS סוננה', 'warn');
-  if (S.settings.layers.ar) {
-    if (S.ori.status !== 'ok') push('אין חיישן כיוון – AR כבוי', 'warn');
+  if (S.env.brave && S.settings.oriSource !== 'cog' && S.ori.src !== 'sensor') push('Brave חוסם חיישנים – עדיף Chrome', 'warn');
+  if (S.settings.layers.ar || S.settings.layers.junc) {
+    if (S.ori.src === 'cog') push(S.ori.status === 'ok' ? 'AR לפי כיוון נסיעה' : 'AR ימתין לתנועה (ללא חיישן כיוון)', S.ori.status === 'ok' ? 'info' : 'warn');
+    else if (S.ori.status !== 'ok') push('אין חיישן כיוון – AR כבוי', 'warn');
     else if (!S.settings.fovCalibrated || !S.settings.headingCalibrated) push('AR – מיקום משוער');
   }
   if (!navigator.onLine) push('ללא אינטרנט', 'warn');
   if (S.poi.status === 'cache') push('נקודות עניין מהמטמון');
-  else if (S.poi.status === 'error' || S.poi.status === 'offline') push('נקודות עניין לא זמינות', 'warn');
+  else if (S.poi.status === 'error' || S.poi.status === 'offline') push('נקודות עניין לא זמינות' + errTag(S.poi), 'warn');
   if (innerHeight > innerWidth) push('סובב את המכשיר לרוחב', 'warn');
   if (S.settings.layers.det && DET.status === 'loading') push('טוען מודל זיהוי רכבים…');
   else if (S.settings.layers.det && DET.status === 'error') push(DET.err, 'warn');
-  if ((S.settings.layers.street || S.settings.layers.junc) && (ROADS.status === 'error' || ROADS.status === 'offline') && !ROADS.ways.length) push('נתוני דרכים לא זמינים', 'warn');
+  if ((S.settings.layers.street || S.settings.layers.junc) && (ROADS.status === 'error' || ROADS.status === 'offline') && !ROADS.ways.length) push('נתוני דרכים לא זמינים' + errTag(ROADS), 'warn');
   if (S.perf.level > 0) push('איכות מותאמת לביצועים');
   if (S.rec.warn) push(S.rec.warn, 'warn');
   chips.length = 0; chips.push(...c.slice(0, 5));
@@ -212,6 +223,7 @@ const A = {
     toast('אפס השיפועים כויל');
   },
   calibrateHeading: async () => {
+    if (S.ori.src === 'cog') return toast('במצב כיוון נסיעה אין מצפן לכייל – כוונן "זווית התקנה אופקית" במקום', true);
     const ok = () => S.ori.status === 'ok' && S.nav.valid && !S.nav.stale && S.nav.cogState === 'ok' && isNum(S.nav.speed) && S.nav.speed > 15 / 3.6 && S.nav.acc <= 15;
     if (!ok()) return toast('נדרשת נסיעה ישרה מעל 15 קמ״ש עם דיוק GNSS טוב (≤15 מ׳) וחיישן כיוון', true);
     toast('מכייל… המשך בקו ישר 5 שניות', false, 6000);

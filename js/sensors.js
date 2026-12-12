@@ -58,6 +58,7 @@ export function ingestAbs(a, b, g) {
   if (!isNum(a) || !isNum(b) || !isNum(g)) return;
   absRate.tick();
   const t = now(), dt = lastAbsT ? (t - lastAbsT) / 1000 : 0.05; lastAbsT = t;
+  if (S.settings.oriSource === 'cog') { if (relRate.age() > 1500) ingestTilt(b, g, dt); return; }   // vehicle-locked mode: tilt only
   cols(a, b, g);
   const th = screenAngle() * D2R, st = Math.sin(th), ct = Math.cos(th);
   const f0 = -col2[0], f1 = -col2[1], f2 = -col2[2];
@@ -71,7 +72,7 @@ export function ingestAbs(a, b, g) {
   o.headingSensor = wrap360(Math.atan2(fwd[0], fwd[1]) * R2D);
   o.heading = wrap360(o.headingSensor + (S.settings.headingOffset || 0));
   o.camElev = Math.asin(clamp(fwd[2], -1, 1)) * R2D;
-  o.status = 'ok'; o.abs = true; o.hz = absRate.hz; o.lastT = t;
+  o.status = 'ok'; o.src = 'sensor'; o.abs = true; o.hz = absRate.hz; o.lastT = t;
   if (relRate.age() > 1500) ingestTilt(b, g, dt);
 }
 
@@ -147,7 +148,7 @@ export async function requestSensorPermission() {
 export function sensorTick() {
   const o = S.ori, T = S.tilt, M = S.motion;
   o.age = absRate.age();
-  if (o.status === 'ok' && o.age > 1500) o.status = 'stale';
+  if (o.status === 'ok' && o.src === 'sensor' && o.age > 1500) o.status = 'stale';
   o.hz = absRate.hz; M.hz = motRate.hz;
   if (M.status === 'ok' && motRate.age() > 1500) M.status = 'stale';
   const tAge = T.lastT ? now() - T.lastT : Infinity;
@@ -157,6 +158,37 @@ export function sensorTick() {
   else { T.ok = true; T.reason = ''; }
 }
 export const rates = () => ({ geo: geoRate.hz, abs: absRate.hz, rel: relRate.hz, motion: motRate.hz });
+
+// ---------- vehicle-locked orientation from GNSS course ----------
+// For a phone fixed in a car mount: camera heading = vehicle course (COG) + mount yaw. Used when the browser gives
+// no orientation events (Brave blocks motion sensors) or when chosen explicitly (magnetometers are unreliable inside
+// a car). Camera elevation comes from gravity when available, otherwise from the mountPitch setting. Roll is assumed 0.
+// Limitations: COG exists only while moving (held when stopped) and lags ~1 s in turns.
+let vHead = null, vLastT = 0;
+const sensorLive = () => absRate.age() < 1500;
+export function vehicleOriUpdate() {
+  const mode = S.settings.oriSource, o = S.ori, N = S.nav;
+  const want = !S.demo && (mode === 'cog' || (mode === 'auto' && !sensorLive()));
+  if (!want) { if (o.src === 'cog') { o.status = 'stale'; o.src = ''; vHead = null; } return; }
+  if (!N.valid || !isNum(N.cog) || N.cogState === 'none') { o.status = 'nocog'; o.src = 'cog'; vHead = null; return; }
+  const t = now(), dt = vLastT ? Math.min(1, (t - vLastT) / 1000) : 1; vLastT = t;
+  const target = wrap360(N.cog + (S.settings.mountYaw || 0));
+  if (vHead === null || o.src !== 'cog') vHead = target;
+  else { let d = ((target - vHead + 540) % 360) - 180; vHead = wrap360(vHead + d * emaAlpha(dt, 0.35)); }
+  const tiltLive = S.tilt.status === 'ok' && haveG && lastTiltT && t - lastTiltT < 1500;
+  // camera axis = device -Z; elevation = angle between it and the horizontal plane (gDev = "up" in device frame)
+  const elev = tiltLive ? Math.asin(clamp(-gDev[2], -1, 1)) * R2D : (S.settings.mountPitch || 0);
+  const h = (vHead - (S.settings.headingOffset || 0)) * D2R, e = elev * D2R;
+  o.fwd[0] = Math.sin(h) * Math.cos(e); o.fwd[1] = Math.cos(h) * Math.cos(e); o.fwd[2] = Math.sin(e);
+  o.right[0] = Math.cos(h); o.right[1] = -Math.sin(h); o.right[2] = 0;
+  cross(o.right, o.fwd, o.up); norm(o.up);
+  o.headingSensor = wrap360(h * R2D); o.heading = vHead; o.camElev = elev;
+  o.status = 'ok'; o.src = 'cog'; o.abs = false; o.lastT = t;
+}
+
+export async function detectBrowser() {
+  try { S.env.brave = !!(navigator.brave && await navigator.brave.isBrave()); } catch { S.env.brave = false; }
+}
 
 // ---------- demo injection (used only by demo.js) ----------
 export function injectOri(trueHeading, elevDeg) {

@@ -1,13 +1,13 @@
 // App shell: cache-first (works offline after first load).
 // OpenFreeMap tiles/TileJSON: network-first with a bounded cache of tiles already viewed (normal browse caching,
 // no bulk pre-download). Overpass is not cached here - POIs are cached by the app in IndexedDB.
-const VERSION = 'oar-v1.1.0';
+const VERSION = 'oar-v1.2.0';
 const SHELL = [
   './', './index.html', './manifest.json', './css/app.css',
   './vendor/maplibre-gl/maplibre-gl.js', './vendor/maplibre-gl/maplibre-gl.css',
   './js/main.js', './js/state.js', './js/settings.js', './js/util.js', './js/sensors.js', './js/trip.js', './js/camera.js',
   './js/map.js', './js/poi.js', './js/ar.js', './js/hud.js', './js/recorder.js', './js/meta.js', './js/store.js',
-  './js/ui.js', './js/screens.js', './js/player.js', './js/zip.js', './js/demo.js', './js/roads.js', './js/detect.js',
+  './js/ui.js', './js/screens.js', './js/player.js', './js/zip.js', './js/demo.js', './js/roads.js', './js/detect.js', './js/overpass.js',
   './vendor/mediapipe/vision_bundle.mjs',
   './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png',
 ];

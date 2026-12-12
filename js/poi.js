@@ -2,6 +2,7 @@
 import { S } from './state.js';
 import { haversine, bearing, now, isNum } from './util.js';
 import { put, getAll, del } from './store.js';
+import { overpass, retryDelay } from './overpass.js';
 
 export const CATS = {
   peak: { he: 'הר / פסגה', icon: '⛰️', q: ['node["natural"~"^(peak|volcano)$"]', 'node["natural"="hill"]["name"]'] },
@@ -17,9 +18,8 @@ export const CATS = {
   tourism: { he: 'אתר תיירות', icon: '⭐', q: ['nwr["tourism"~"^(attraction|museum|picnic_site)$"]'] },
   trailhead: { he: 'כניסה לשביל', icon: '🥾', q: ['nwr["highway"="trailhead"]'] },
 };
-const ENDPOINT = 'https://overpass-api.de/api/interpreter';
 const KEEP_TAGS = ['description', 'description:he', 'wikipedia', 'wikipedia:he', 'wikidata', 'website', 'image', 'wikimedia_commons', 'ele', 'name:en', 'operator', 'opening_hours'];
-let lastQuery = { lat: null, lon: null, t: 0, sig: '' }, inflight = false, backoffUntil = 0;
+let lastQuery = { lat: null, lon: null, t: 0, sig: '' }, inflight = false, fails = 0, retryAt = 0;
 
 function classify(t) {
   if (t.natural === 'peak' || t.natural === 'volcano' || t.natural === 'hill') return 'peak';
@@ -82,25 +82,22 @@ export async function poiTick(force) {
   const R = S.settings.poiRadius, sig = sigOf(), t = now();
   if (!enabledCats().length) { P.list = []; P.status = 'off'; return; }
   const moved = lastQuery.lat === null ? Infinity : haversine(lastQuery.lat, lastQuery.lon, N.lat, N.lon);
-  const due = force || sig !== lastQuery.sig || moved > R * 0.35 || (t - lastQuery.t > 20 * 60000 && moved > 200);
-  if (!due || (!force && lastQuery.t && t - lastQuery.t < 60000) || t < backoffUntil) return;
+  const due = force || fails > 0 || sig !== lastQuery.sig || moved > R * 0.35 || (t - lastQuery.t > 20 * 60000 && moved > 200);
+  if (!due || t < retryAt || (!force && !fails && lastQuery.t && t - lastQuery.t < 60000)) return;
   lastQuery = { lat: N.lat, lon: N.lon, t, sig };
   if (!navigator.onLine || S.demo) return useCache(N.lat, N.lon);
   inflight = true; P.status = 'loading';
   const parts = enabledCats().flatMap(k => CATS[k].q).map(q => `${q}(around:${Math.round(R * 1.15)},${N.lat.toFixed(5)},${N.lon.toFixed(5)});`).join('');
-  const body = 'data=' + encodeURIComponent(`[out:json][timeout:25];(${parts});out center tags 500;`);
-  const ac = new AbortController(), to = setTimeout(() => ac.abort(), 35000);
   try {
-    const r = await fetch(ENDPOINT, { method: 'POST', body, signal: ac.signal, headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
-    if (r.status === 429 || r.status === 504) { backoffUntil = now() + 180000; throw new Error('השרת עמוס (' + r.status + ')'); }
-    if (!r.ok) throw new Error('HTTP ' + r.status);
-    const list = parse(await r.json(), N.lat, N.lon);
+    const list = parse(await overpass(`[out:json][timeout:25];(${parts});out center tags 500;`), N.lat, N.lon);
     P.list = list; P.status = 'ok'; P.err = ''; P.fetchedAt = Date.now(); P.fromCache = false; P.center = [N.lat, N.lon];
+    fails = 0; retryAt = 0;
     saveCache(N.lat, N.lon, list);
   } catch (e) {
-    P.err = e.name === 'AbortError' ? 'תם הזמן לחיפוש נקודות' : (e.message || 'שגיאת רשת');
+    fails++; retryAt = now() + retryDelay(fails, e.code);
+    P.err = e.message; P.retryAt = Date.now() + (retryAt - now());
     await useCache(N.lat, N.lon);
-  } finally { clearTimeout(to); inflight = false; }
+  } finally { inflight = false; }
 }
 async function useCache(lat, lon) {
   const P = S.poi;

@@ -11,6 +11,7 @@ import { esc, fmtBytes, fmtDur, sleep, isNum } from './util.js';
 import { ATTRIBUTION } from './map.js';
 import { D as DET } from './detect.js';
 import { R as ROADS } from './roads.js';
+import { OV } from './overpass.js';
 
 let A = {};                                   // actions injected by main.js
 export function bindActions(a) { A = a; }
@@ -30,7 +31,7 @@ function bindSettings(root) {
     el.addEventListener(ev, () => {
       const p = el.dataset.set;
       let v = el.type === 'checkbox' ? el.checked : el.type === 'range' ? +el.value : el.value;
-      if (['poiRadius', 'arMax', 'storageLimitGB', 'detMinScore'].includes(p)) v = +v;
+      if (['poiRadius', 'arMax', 'storageLimitGB', 'detMinScore', 'mountYaw', 'mountPitch'].includes(p)) v = +v;
       setPath(p, v); saveSettings(S.settings);
       const out = root.querySelector(`[data-out="${p}"]`); if (out) out.textContent = v + (out.textContent.replace(/^[-\d.]+/, ''));
       A.applySettings && A.applySettings(p);
@@ -70,6 +71,10 @@ export async function showSettings() {
     <div class="row"><label>כיוון מצלמה: ${s.headingCalibrated ? '<span class="ok">מכויל</span>' : '<span class="warn">לא מכויל (מגנטי)</span>'}</label><button data-act="calibrateHeading">כייל לפי כיוון נסיעה</button></div>
     <p class="note">כיול כיוון: נהג בקו ישר מעל 15 קמ״ש עם קליטת GNSS טובה ולחץ. הכיול מתקן סטייה מגנטית וזווית התקנה, בהנחה שהמצלמה פונה קדימה בציר הרכב.</p>
     ${rng('headingOffset', 'תיקון כיוון ידני', -40, 40, 0.5, s.headingOffset, '°')}
+    ${sel('oriSource', 'מקור כיוון המצלמה', [['auto', 'אוטומטי (חיישן, ואם אין – כיוון נסיעה)'], ['sensor', 'חיישן כיוון בלבד'], ['cog', 'כיוון נסיעה (GNSS) + זווית התקנה']], s.oriSource)}
+    ${rng('mountYaw', 'זווית התקנה אופקית', -30, 30, 0.5, s.mountYaw, '°')}
+    ${rng('mountPitch', 'הטיית מצלמה (כשאין חיישן שיפוע)', -20, 20, 0.5, s.mountPitch, '°')}
+    <p class="note">כיוון נסיעה: מתאים לטלפון מקובע ברכב, ובדפדפנים שחוסמים חיישנים (Brave). זמין רק בתנועה, נשמר בעצירה, ומפגר כשנייה בפניות. זווית אופקית חיובית = המצלמה פונה ימינה מציר הרכב; הטיה חיובית = מעלה.</p>
     ${rng('hfov', 'FOV אופקי של המצלמה', 30, 120, 0.5, s.hfov, '°')}
     ${ck('fovCalibrated', 'FOV אומת מול נקודה מוכרת', s.fovCalibrated)}
     <p class="note">כיול FOV: כוון לנקודת עניין מוכרת בקצה התמונה והזז את המחוון עד שהסמן מתיישב עליה. עד לאימות, מיקום סמני AR מסומן כמשוער.</p>
@@ -97,7 +102,7 @@ export async function showSettings() {
     <div class="row"><label>אשף הגדרה ראשונית</label><button data-act="wizard">הפעל שוב</button></div>
     <div class="row"><label>איפוס כל ההגדרות</label><button class="danger" data-act="resetSettings">איפוס</button></div>
     <div class="grp">מידע ורישוי</div>
-    <p class="note">מפה: ${esc(ATTRIBUTION)}. נקודות עניין, רחובות וצמתים: נתוני OpenStreetMap (ODbL) דרך Overpass API. זיהוי: MediaPipe Tasks Vision ו-EfficientDet-Lite0 (Apache 2.0). מנוע מפות: MapLibre GL JS (BSD-3).</p>
+    <p class="note">מפה: ${esc(ATTRIBUTION)}. נקודות עניין, רחובות וצמתים: נתוני OpenStreetMap (ODbL) דרך שרתי Overpass ציבוריים (private.coffee, VK Maps, FOSSGIS). זיהוי: MediaPipe Tasks Vision ו-EfficientDet-Lite0 (Apache 2.0). מנוע מפות: MapLibre GL JS (BSD-3).</p>
     <p class="note">מדי השיפוע מיועדים לתצוגה בלבד ואינם מערכת בטיחות להערכת סכנת התהפכות. סמני AR מייצגים מיקום גאוגרפי ואינם מבטיחים שהאובייקט נראה בפועל או שאינו מוסתר.</p>
   `, bindSettings);
 }
@@ -145,12 +150,16 @@ export async function showDiag() {
     ['מצב', S.demo ? '<span class="warn">מצב הדגמה – נתוני חיישנים מדומים</span>' : 'נתונים אמיתיים'],
     ['מצלמה', S.cam.status === 'ok' ? ok(true, `${S.cam.w}×${S.cam.h}${ts.frameRate ? ' @ ' + Math.round(ts.frameRate) + ' FPS' : ''} · ${esc(S.cam.label)}`) : ok(false, esc(S.cam.err || S.cam.status))],
     ['GNSS', N.valid ? ok(true, `±${Math.round(N.acc)} מ׳ · ${r.geo.toFixed(1)} Hz · מהירות: ${N.speedSrc === 'gnss' ? 'מהחיישן' : N.speedSrc === 'calc' ? 'מחושבת' : '—'} · גובה: ${isNum(N.alt) ? 'זמין' : 'לא זמין'}`) : ok(false, esc(S.geo.err || S.geo.status))],
-    ['אוריינטציה מוחלטת', S.ori.status === 'ok' ? ok(true, `${r.abs.toFixed(0)} Hz`) : ok(false, 'אין – AR ומצפן לא זמינים')],
+    ['דפדפן', S.env.brave ? '<span class="warn">Brave – חוסם חיישני תנועה. מומלץ Chrome</span>' : 'תקין'],
+    ['אוריינטציה מוחלטת', r.abs > 0 ? ok(true, `${r.abs.toFixed(0)} Hz`) : ok(false, 'אין אירועי חיישן')],
+    ['מקור כיוון ל-AR', S.ori.src === 'sensor' && S.ori.status === 'ok' ? ok(true, 'חיישן') : S.ori.src === 'cog' ? (S.ori.status === 'ok' ? '<span class="warn">כיוון נסיעה (GNSS)</span>' : '<span class="warn">כיוון נסיעה – ממתין לתנועה</span>') : ok(false, 'אין – AR לא זמין')],
     ['אוריינטציה יחסית (שיפוע)', r.rel > 0 ? ok(true, `${r.rel.toFixed(0)} Hz`) : S.tilt.status === 'ok' ? ok(true, 'מתוך האוריינטציה המוחלטת') : ok(false)],
     ['תאוצה (Device Motion)', r.motion > 0 ? ok(true, `${r.motion.toFixed(0)} Hz`) : ok(false)],
     ['WebGL (מפה)', ok(gl)],
     ['זיהוי רכבים', DET.status === 'ok' ? ok(true, `${DET.delegate} · ${DET.ms.toFixed(0)} ms לפריים · ${DET.hz.toFixed(1)} Hz`) : DET.status === 'loading' ? 'טוען מודל…' : ok(false, esc(DET.err || DET.status))],
     ['נתוני דרכים', ROADS.ways.length ? ok(true, `${ROADS.ways.length} דרכים · ${ROADS.junctions.length} צמתים · ${ROADS.status === 'cache' ? 'מהמטמון' : 'מהרשת'}`) : ok(false, esc(ROADS.err || ROADS.status))],
+    ['נקודות עניין', S.poi.list.length ? ok(true, `${S.poi.list.length} · ${S.poi.status === 'cache' ? 'מהמטמון' : 'מהרשת'}`) : ok(false, esc(S.poi.err || S.poi.status))],
+    ['Overpass (שאילתה אחרונה)', OV.last ? ok(OV.last.ok, `${esc(OV.last.host)} · ${OV.last.ok ? 'הצליחה' : esc(OV.last.err)} · ${(OV.last.ms / 1000).toFixed(1)} ש׳`) : 'עוד לא נשלחה'],
     ['מפה', esc(S.map.status)],
     ['OPFS', ok(await store.opfsAvailable(), (await store.opfsAvailable()) ? 'זמין' : 'לא זמין – גיבוי IndexedDB')],
     ['Wake Lock', ok('wakeLock' in navigator)],
@@ -199,7 +208,7 @@ export function showWizard(step = 1) {
     if (step === 2) (async () => {
       const a = rates(); await sleep(2500); const b = rates();
       out.innerHTML = [
-        `אוריינטציה מוחלטת (מצפן): ${S.ori.status === 'ok' ? `<span class="ok">זמין · ${b.abs.toFixed(0)} Hz</span>` : '<span class="bad">לא זמין – AR ומצפן לא יפעלו</span>'}`,
+        `אוריינטציה מוחלטת (מצפן): ${b.abs > 0 ? `<span class="ok">זמין · ${b.abs.toFixed(0)} Hz</span>` : `<span class="warn">לא זמין${S.env.brave ? ' – Brave חוסם חיישנים, מומלץ לפתוח ב-Chrome' : ''}. AR יעבוד לפי כיוון הנסיעה</span>`}`,
         `שיפוע: ${S.tilt.status === 'ok' ? `<span class="ok">זמין</span>` : '<span class="bad">לא זמין</span>'}`,
         `תאוצה: ${S.motion.status === 'ok' ? `<span class="ok">זמין · ${b.motion.toFixed(0)} Hz</span>` : '<span class="warn">לא זמין – אין חיווי רעידות</span>'}`,
         `מיקום: ${S.nav.valid ? `<span class="ok">±${Math.round(S.nav.acc)} מ׳</span>` : `<span class="warn">${esc(S.geo.err || 'ממתין לקליטה')}</span>`}`,

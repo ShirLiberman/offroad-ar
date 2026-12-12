@@ -272,7 +272,8 @@ function drawTape() {
   txt(ctx, hd === null ? '—' : `${Math.round(hd).toString().padStart(3, '0')}° ${cardinalHe(hd)}`, cx, by + 2.8 * u, 2.6 * u, hd === null ? C.dim : src === 'cog' ? C.warn : C.ink, 'center', 650, 'rtl');
   const cogTxt = N.cogState === 'ok' ? `COG ${Math.round(N.cog)}°` : N.cogState === 'held' ? `COG ${Math.round(N.cog)}° (שמור)` : 'COG —';
   txt(ctx, cogTxt, bx + bw + u, by + 2.6 * u, 2.1 * u, N.cogState === 'ok' ? C.dim : C.warn, 'left', 500, 'rtl');
-  txt(ctx, src === 'cog' ? 'מצפן לפי COG' : (S.settings.headingCalibrated ? 'אמיתי' : 'לא מכויל'), bx - u, by + 2.6 * u, 2.1 * u, src === 'cog' || !S.settings.headingCalibrated ? C.warn : C.dim, 'right', 500, 'rtl');
+  const vLock = o.src === 'cog' && src === 'cam';
+  txt(ctx, src === 'cog' ? 'מצפן לפי COG' : vLock ? 'לפי כיוון נסיעה' : (S.settings.headingCalibrated ? 'אמיתי' : 'לא מכויל'), bx - u, by + 2.6 * u, 2.1 * u, src === 'cog' || vLock || !S.settings.headingCalibrated ? C.warn : C.dim, 'right', 500, 'rtl');
 }
 
 // ---------------- inclinometers ----------------

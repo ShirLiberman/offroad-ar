@@ -11,7 +11,8 @@ export const S = {
   fix: null,                                      // latest raw fix {t,lat,lon,acc,alt,altAcc,speed,heading}
   nav: { lat: null, lon: null, acc: null, alt: null, altAcc: null, speed: null, speedSrc: '', cog: null, cogState: 'none', fixAge: Infinity, valid: false, stale: true },
   // orientation
-  ori: { status: 'init', abs: false, hz: 0, fwd: [0, 1, 0], up: [0, 0, 1], right: [1, 0, 0], headingSensor: null, heading: null, camElev: null, age: Infinity },
+  env: { brave: false },
+  ori: { status: 'init', src: '', abs: false, hz: 0, fwd: [0, 1, 0], up: [0, 0, 1], right: [1, 0, 0], headingSensor: null, heading: null, camElev: null, age: Infinity },
   tilt: { status: 'init', pitch: null, roll: null, ok: false, reason: '' },
   motion: { status: 'init', hz: 0, lin: 0, rot: 0 },
   cam: { status: 'init', err: '', w: 0, h: 0, label: '' },

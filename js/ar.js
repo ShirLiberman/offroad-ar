@@ -59,7 +59,7 @@ export function arLayout(cam, measure, u, hud) {
   arOut.n = 0; arOut.ne = 0; arOut.nj = 0; C = cam;
   const o = S.ori, N = S.nav, L = S.settings.layers;
   if (!L.ar && !L.junc) { arOut.reason = ''; return; }
-  if (o.status !== 'ok') { arOut.reason = 'AR לא זמין – אין חיישן כיוון'; return; }
+  if (o.status !== 'ok') { arOut.reason = o.src === 'cog' ? 'AR ימתין לתנועה' : 'AR לא זמין – אין חיישן כיוון'; return; }
   if (!N.valid) { arOut.reason = 'AR ממתין למיקום'; return; }
   arOut.reason = '';
   const h = 9.5 * u, stem = 3 * u, iconW = 7 * u;

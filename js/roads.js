@@ -3,8 +3,8 @@
 import { S } from './state.js';
 import { haversine, bearing, angDiff, now, isNum, D2R } from './util.js';
 import { put, getAll, del } from './store.js';
+import { overpass, retryDelay } from './overpass.js';
 
-const ENDPOINT = 'https://overpass-api.de/api/interpreter';
 const RADIUS = 2000, REFETCH = 1200, MIN_INTERVAL = 90000;
 const CLASSES = 'motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|track|motorway_link|trunk_link|primary_link|secondary_link|tertiary_link';
 const CLASS_HE = { motorway: 'כביש מהיר', trunk: 'כביש ראשי', primary: 'כביש ראשי', secondary: 'כביש אזורי', tertiary: 'כביש מקומי', unclassified: 'דרך ללא שם', residential: 'רחוב', living_street: 'רחוב', track: 'דרך עפר' };
@@ -12,7 +12,7 @@ export function loadRoadsJson(json, lat, lon, status = 'ok') { Object.assign(R, 
 export const roadClassHe = c => CLASS_HE[(c || '').replace('_link', '')] || 'דרך';
 
 export const R = { ways: [], junctions: [], center: null, status: 'idle', err: '', street: null, streetDist: null, wayIdx: -1, nextJunc: null, juncCands: [] };
-let last = { lat: null, lon: null, t: 0 }, inflight = false, backoff = 0;
+let last = { lat: null, lon: null, t: 0 }, inflight = false, fails = 0, retryAt = 0;
 
 const wayName = w => w.name || (w.ref ? `כביש ${w.ref}` : roadClassHe(w.cls));
 
@@ -73,21 +73,23 @@ export async function roadsTick() {
   const L = S.settings.layers;
   if (!L.street && !L.junc) return;
   const moved = last.lat === null ? Infinity : haversine(last.lat, last.lon, N.lat, N.lon), t = now();
-  if (moved < REFETCH || (last.t && t - last.t < MIN_INTERVAL) || t < backoff) return;
+  if (t < retryAt) return;
+  // after a failure retry on a timer (fails > 0); after success refetch only when leaving the covered area
+  if (!fails && (moved < REFETCH || (last.t && t - last.t < MIN_INTERVAL))) return;
   last = { lat: N.lat, lon: N.lon, t };
   if (!navigator.onLine) { await useCache(N.lat, N.lon); return; }
   inflight = true; R.status = 'loading';
   const q = `[out:json][timeout:25];way["highway"~"^(${CLASSES})$"](around:${RADIUS},${N.lat.toFixed(5)},${N.lon.toFixed(5)});out body qt;>;out skel qt;`;
-  const ac = new AbortController(), to = setTimeout(() => ac.abort(), 35000);
   try {
-    const r = await fetch(ENDPOINT, { method: 'POST', body: 'data=' + encodeURIComponent(q), signal: ac.signal, headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
-    if (r.status === 429 || r.status === 504) { backoff = now() + 180000; throw new Error('השרת עמוס'); }
-    if (!r.ok) throw new Error('HTTP ' + r.status);
-    const json = await r.json();
+    const json = await overpass(q);
     Object.assign(R, build(json), { center: [N.lat, N.lon], status: 'ok', err: '' });
+    fails = 0; retryAt = 0;
     saveCache(N.lat, N.lon, json);
-  } catch (e) { R.err = e.message; await useCache(N.lat, N.lon); }
-  finally { clearTimeout(to); inflight = false; }
+  } catch (e) {
+    fails++; retryAt = now() + retryDelay(fails, e.code);
+    R.err = e.message; R.retryAt = Date.now() + (retryAt - now());
+    await useCache(N.lat, N.lon);
+  } finally { inflight = false; }
 }
 
 // ---- map matching: nearest road segment, penalising segments not aligned with COG ----

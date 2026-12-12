@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0b0f13">
+<meta name="mobile-web-app-capable" content="yes">
+<title>Off-Road AR</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="vendor/maplibre-gl/maplibre-gl.css">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<!-- MapLibre renders here (behind the composite canvas); the map image is copied into the canvas -->
+<div id="mapHost"></div>
+<video id="camVideo" playsinline muted autoplay></video>
+
+<!-- The composite canvas: this is what the user sees AND what is recorded -->
+<canvas id="screen"></canvas>
+
+<!-- Controls that are intentionally NOT part of the recording -->
+<div id="toolbar" class="hidden">
+  <button data-act="menu" title="תפריט" aria-label="תפריט">☰</button>
+</div>
+
+<div id="toast"></div>
+
+<!-- Generic sheet for settings / layers / trips / diagnostics / wizard -->
+<div id="sheet" class="hidden">
+  <div class="sheet-inner">
+    <div class="sheet-head"><h2 id="sheetTitle"></h2><button id="sheetClose" aria-label="סגור">✕</button></div>
+    <div id="sheetBody"></div>
+  </div>
+</div>
+
+<!-- Player screen -->
+<div id="player" class="hidden">
+  <div class="pl-main">
+    <div id="plStage">
+      <video id="plVideo" playsinline></video>
+      <div id="plHits"></div>
+      <div id="plCard" class="card hidden"></div>
+    </div>
+    <div class="pl-controls">
+      <button id="plPlay">▶</button>
+      <input id="plSeek" type="range" min="0" max="1000" value="0" dir="ltr">
+      <span id="plTime" dir="ltr">0:00 / 0:00</span>
+      <select id="plRate"><option value="0.5">×0.5</option><option value="1" selected>×1</option><option value="2">×2</option><option value="4">×4</option></select>
+    </div>
+  </div>
+  <div class="pl-side">
+    <div class="sheet-head"><h2 id="plTitle">נסיעה</h2><button id="plClose" aria-label="סגור">✕</button></div>
+    <canvas id="plRoute" width="300" height="220"></canvas>
+    <div id="plData"></div>
+    <div class="pl-actions">
+      <button id="plShare">שיתוף וידאו</button>
+      <button id="plExport">ייצוא חבילת נסיעה</button>
+      <button id="plDelete" class="danger">מחיקה</button>
+    </div>
+  </div>
+</div>
+
+<input id="importInput" type="file" accept=".zip,application/zip" class="hidden">
+
+<script src="vendor/maplibre-gl/maplibre-gl.js"></script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
